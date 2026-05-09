@@ -182,9 +182,11 @@ def run_iperf_test(host, port):
     print("  Starting 10-second LAN bandwidth test...")
     try:
         cmd = [iperf_path, "-c", host, "-p", str(port), "-f", "m"]
-        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         
+        output_lines = []
         for line in process.stdout:
+            output_lines.append(line.strip())
             if "error" in line.lower():
                 print(f"  {Colors.FAIL}[!] iperf3 Error: {line.strip()}{Colors.ENDC}")
             elif "sender" in line or "receiver" in line:
@@ -195,9 +197,9 @@ def run_iperf_test(host, port):
             print(f"  {Colors.GREEN}LAN Throughput test completed successfully.{Colors.ENDC}")
         else:
             print(f"  {Colors.FAIL}Test failed or was interrupted.{Colors.ENDC}")
-            stderr_output = process.stderr.read()
-            if stderr_output:
-                print(f"  {Colors.FAIL}{stderr_output.strip()}{Colors.ENDC}")
+            for line in output_lines:
+                if "sender" not in line and "receiver" not in line and line:
+                    print(f"  {Colors.FAIL}{line}{Colors.ENDC}")
     except Exception as e:
         print(f"  {Colors.FAIL}Failed to execute iperf3: {e}{Colors.ENDC}")
 
@@ -246,6 +248,10 @@ def monitor_loaded_latency(stop_event, results):
                     max_latency = max(max_latency, float(match.group(1)))
                     
         process.terminate()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
         results['max_latency'] = max_latency
     except Exception:
         results['max_latency'] = 0
@@ -268,7 +274,12 @@ def run_wan_speedtest():
     try:
         cmd_local = [sys.executable, speedtest_path, "--simple"]
         process_local = subprocess.Popen(cmd_local, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        stdout_local, stderr_local = process_local.communicate()
+        try:
+            stdout_local, stderr_local = process_local.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            process_local.kill()
+            stdout_local, stderr_local = process_local.communicate()
+            stderr_local += "\nTimeoutExpired: Speedtest stalled for 120s."
         
         # Stop background ping
         stop_event.set()
@@ -288,13 +299,16 @@ def run_wan_speedtest():
             # Report Bufferbloat
             max_loaded = latency_results.get('max_latency', 0)
             print(f"  > Max Loaded Latency: {max_loaded} ms")
-            if max_loaded > (idle_ping * 3) and max_loaded > 50:
+            if max_loaded > (idle_ping + 30):
                 print(f"  {Colors.FAIL}  [!] BUFFERBLOAT DETECTED: Latency spiked heavily under load!{Colors.ENDC}")
             else:
                 print(f"  {Colors.GREEN}  [OK] Network responsiveness is excellent (No significant bufferbloat).{Colors.ENDC}")
         else:
             print(f"  {Colors.FAIL}Local WAN Speedtest failed.{Colors.ENDC}")
-            print(f"  {Colors.FAIL}{stderr_local.strip()}{Colors.ENDC}")
+            if "403" in stderr_local:
+                print(f"  {Colors.FAIL}  -> Ookla rejected the connection (HTTP 403 Forbidden). Try again later.{Colors.ENDC}")
+            else:
+                print(f"  {Colors.FAIL}{stderr_local.strip()}{Colors.ENDC}")
     except Exception as e:
         stop_event.set()
         print(f"  {Colors.FAIL}Failed to execute speedtest: {e}{Colors.ENDC}")
