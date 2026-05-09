@@ -328,13 +328,35 @@ def run_wan_speedtest():
         print(f"  {Colors.FAIL}US West Coast Speedtest failed.{Colors.ENDC}")
         print(f"  {Colors.FAIL}  -> {e}{Colors.ENDC}")
 
+class Logger(object):
+    def __init__(self, filename):
+        self.terminal = sys.stdout
+        self.log = open(filename, "w", encoding="utf-8")
+        self.ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+
+    def write(self, message):
+        self.terminal.write(message)
+        clean_msg = self.ansi_escape.sub('', message)
+        self.log.write(clean_msg)
+        self.log.flush()
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
 def main():
     if platform.system().lower() == "windows":
         os.system("")
         
+    # Setup dual-logging to file (stripping colors for the file)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_filename = f"lan_monitor_{timestamp}.log"
+    sys.stdout = Logger(log_filename)
+        
     print_heading("LAN & WAN Diagnostic Tool (Python)")
     print(f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"Host: {platform.node()}")
+    print(f"Logging to: {log_filename}")
 
     # ==========================
     # PHASE 1: LAN DIAGNOSTICS
